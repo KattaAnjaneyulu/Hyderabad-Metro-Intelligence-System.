@@ -1965,8 +1965,10 @@ HTML_TEMPLATE = """
             });
 
             // Light Modern Tiles (CartoDB Voyager)
-            L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-                maxZoom: 19
+                        // Light tiles (OpenStreetMap)
+            L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '&copy; OpenStreetMap contributors'
             }).addTo(map);
 
             L.control.zoom({ position: 'bottomright' }).addTo(map);
