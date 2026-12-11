@@ -410,11 +410,11 @@ def save_feedback_to_cloud(feedback_data):
 @app.route('/')
 def index():
     initial_tab = request.args.get('tab', 'home')
-    return render_template_string(HTML_TEMPLATE, ALL_STATIONS=STATIONS_LIST, GEMINI_API_KEY=GEMINI_API_KEY, initial_tab=initial_tab)
+    return render_template_string(HTML_TEMPLATE, ALL_STATIONS=STATIONS_LIST, initial_tab=initial_tab)
 
 @app.route('/planner')
 def planner_page():
-    return render_template_string(HTML_TEMPLATE, ALL_STATIONS=STATIONS_LIST, GEMINI_API_KEY=GEMINI_API_KEY, initial_tab='routes')
+    return render_template_string(HTML_TEMPLATE, ALL_STATIONS=STATIONS_LIST, initial_tab='routes')
 
 @app.route('/api/feedback', methods=['POST'])
 def api_feedback():
@@ -527,6 +527,52 @@ def api_nearest():
         'weather': weather,
         'greeting': "Good Morning" if 5 <= now.hour < 12 else "Good Afternoon" if 12 <= now.hour < 17 else "Good Evening"
     })
+_AI_CALLS = {}  # visitor ip -> recent AI call times
+
+@app.route('/api/ai-advice', methods=['POST'])
+def api_ai_advice():
+    """Gemini call made on the server, so the API key never reaches the browser."""
+    key = os.environ.get("GEMINI_API_KEY", "")
+    if not key:
+        return jsonify({'text': None})
+
+    # Simple abuse guard: max 20 AI calls per hour per visitor
+    ip = request.headers.get('X-Forwarded-For', request.remote_addr or 'x').split(',')[0].strip()
+    now_ts = datetime.now().timestamp()
+    calls = [t for t in _AI_CALLS.get(ip, []) if now_ts - t < 3600]
+    if len(calls) >= 20:
+        return jsonify({'text': None})
+    calls.append(now_ts)
+    _AI_CALLS[ip] = calls
+
+    data = request.get_json(silent=True) or {}
+    known = {s['name'] for s in STATIONS_LIST}
+    start, end = data.get('from'), data.get('to')
+    if start not in known or end not in known:
+        return jsonify({'text': None})
+    try:
+        stops = int(data.get('stops', 0))
+        km = float(data.get('km', 0))
+        load = float(data.get('load', 0))
+        inter = int(data.get('interchanges', 0))
+    except (TypeError, ValueError):
+        return jsonify({'text': None})
+
+    try:
+        from google import genai
+        client = genai.Client(api_key=key)
+        prompt = (f"Analyze this metro route: {start} -> {end}. Stops: {stops}, "
+                  f"Distance: {km} km, Peak load: {load}%, Interchanges: {inter}. "
+                  "Provide ONE helpful, futuristic transit advisory (max 20 words). "
+                  "Mention a specific station if relevant.")
+        out = client.models.generate_content(
+            model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"), contents=prompt)
+        text = (out.text or "").strip().strip('"')
+        return jsonify({'text': text or None})
+    except Exception as e:
+        print(f"AI advice error: {e}")
+        return jsonify({'text': None})
+
 
 @app.route('/api/weather', methods=['POST'])
 def api_weather():
@@ -794,24 +840,11 @@ HTML_TEMPLATE = """
     <title>HydMetro Pro | Intelligence Dashboard</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
-    <script type="importmap">
-      {
-        "imports": {
-          "@google/genai": "https://esm.run/@google/genai"
-        }
-      }
-    </script>
-    <script type="module">
-      import { GoogleGenAI } from "@google/genai";
-      window.GoogleGenAI = GoogleGenAI;
-    </script>
+    
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-    <script type="module">
-        import { GoogleGenAI } from 'https://esm.run/@google/genai';
-        window.GoogleGenAI = GoogleGenAI;
-    </script>
+    
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap');
@@ -3893,30 +3926,32 @@ HTML_TEMPLATE = """
                 }
             }
 
-            // Gemini Dynamic Advice (Client Side)
-            if (window.GoogleGenAI && "{{ GEMINI_API_KEY }}") {
-                async function updateAiAdvice() {
-                    try {
-                        const recEl = document.getElementById('route-rec');
-                        if (!recEl) return;
-                        recEl.innerText = "Analyzing neural path logic...";
-                        
-                        const ai = new window.GoogleGenAI({ apiKey: "{{ GEMINI_API_KEY }}" });
-                        const model = ai.getGenerativeModel({ model: 'gemini-1.5-flash' });
-
-                        const prompt = `Analyze this route: ${data.sequence[0].name} -> ${data.sequence[data.sequence.length - 1].name}. 
-                        Stops: ${data.total_stops}, Distance: ${data.total_km}km, Load: ${data.load}%, Conditions: ${data.weather_desc || 'Normal'}.
-                        Provide ONE helpful, futuristic transit advisory (max 20 words). Mention a specific station if relevant.`;
-                        
-                        const resAI = await model.generateContent(prompt);
-                        const responseText = resAI.response.text();
-                        if (responseText) {
-                            recEl.innerText = responseText.trim().replace(/^"|"$/g, '');
-                        }
-                    } catch (e) { console.error("AI Insight error:", e); }
+                       // Gemini Dynamic Advice (server side - the key stays on the server)
+            (async function updateAiAdvice() {
+                const recEl = document.getElementById('route-rec');
+                if (!recEl) return;
+                const previousText = recEl.innerText;
+                try {
+                    recEl.innerText = "Analyzing neural path logic...";
+                    const res = await fetch('/api/ai-advice', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            from: data.sequence[0].name,
+                            to: data.sequence[data.sequence.length - 1].name,
+                            stops: data.sequence.length,
+                            km: data.total_km,
+                            load: data.load,
+                            interchanges: data.interchanges
+                        })
+                    });
+                    const out = await res.json();
+                    recEl.innerText = out.text ? out.text : previousText;
+                } catch (e) {
+                    recEl.innerText = previousText;
+                    console.error("AI Insight error:", e);
                 }
-                updateAiAdvice();
-            }
+            })();
 
             // Personnelized Advice Cards
             const persRecCont = document.getElementById('personalized-recommendations');
