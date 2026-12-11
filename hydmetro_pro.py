@@ -1489,7 +1489,6 @@ HTML_TEMPLATE = """
                         </label>
                     </div>
 
-                    </div>
                 </div>
 
                 <div id="route-output" class="hidden space-y-6 pb-12">
@@ -1627,7 +1626,6 @@ HTML_TEMPLATE = """
                             </div>
                         </div>
                     </div>
-                </div>
 
                 <div id="route-empty" class="glass-card flex flex-col items-center justify-center py-32 text-slate-300 border-dashed border-2 border-slate-200">
                     <i data-lucide="cpu" size="48" class="mb-4 opacity-20"></i><p class="font-bold text-slate-400 uppercase text-[10px] tracking-widest">Engine Idle. Awaiting logic trigger.</p>
