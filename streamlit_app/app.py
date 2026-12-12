@@ -160,12 +160,14 @@ with tab_home:
                  f"**{info['station']['name']}**.")
         w = info.get("weather", {})
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Weather", f"{w.get('temp', '--')}°C", w.get("condition", ""))
+        m1.metric("Weather", f"{w.get('temp', '--')}°C")
+        m1.caption(w.get("condition", ""))
         m2.metric("Humidity", f"{w.get('humidity', '--')}%")
         # NB: the Flask route names these the other way round:
         # 'load_val' is the text label, 'load_label' is the 0-100 score.
         crowd_pct = float(info.get("load_label", 0) or 0)
-        m3.metric("Predicted crowd", f"{info.get('load_val', '--')} ({crowd_pct:.0f}%)", load_badge(crowd_pct))
+        m3.metric("Predicted crowd", f"{info.get('load_val', '--')} ({crowd_pct:.0f}%)")
+        m3.caption(load_badge(crowd_pct))
         m4.metric("Active trips", info.get("active_trips", "--"))
 
         st.markdown("**Next trains**")
@@ -270,7 +272,8 @@ with tab_plan:
         k1.metric("Time", f"{prim['duration']} min")
         k2.metric("Distance", f"{prim['total_km']} km")
         k3.metric("Fare", f"₹{prim['fare']}")
-        k4.metric("Peak crowd", f"{prim['load']}%", load_badge(prim["load"]))
+        k4.metric("Peak crowd", f"{prim['load']:.0f}%")
+        k4.caption(load_badge(prim["load"]))
         k5.metric("Interchanges", prim["interchanges"])
 
         if st.button("🤖 Get AI advisory"):
@@ -288,10 +291,23 @@ with tab_plan:
                     st.write(f"• {step}")
 
         st.markdown("**Stops**")
+        def _km_from_prev(i):
+            if i == 0:
+                return 0.0
+            a, b = seq[i - 1], seq[i]
+            return round(core.haversine(a["lat"], a["lng"], b["lat"], b["lng"]), 2)
+
+        def _pct(v):
+            try:
+                return f"{float(v):.0f}%"
+            except (TypeError, ValueError):
+                return "--"
+
         st.dataframe(
             [{"#": i + 1, "Station": s["name"], "Line": s["line"],
               "Reaching at": s.get("reaching_at", "--"),
-              "Predicted crowd %": s.get("predicted_load", "--")}
+              "Km from previous": _km_from_prev(i),
+              "Predicted crowd": _pct(s.get("predicted_load"))}
              for i, s in enumerate(seq)],
             width="stretch", hide_index=True,
         )
